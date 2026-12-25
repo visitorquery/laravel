@@ -18,7 +18,7 @@ class VisitorQuery
 
     private const SESSION_KEY = 'visitorquery.session_id';
 
-    private const VERDICTS = 'visitorquery.verdicts';
+    private const VERDICT = 'visitorquery.verdict';
 
     public function __construct(private readonly Client $client) {}
 
@@ -47,9 +47,9 @@ class VisitorQuery
     }
 
     /**
-     * What VisitorQuery knows about the current visitor, or about another
-     * session ID. Asked once per request. An API failure is a verdict too
-     * (Unavailable); only a configuration mistake throws.
+     * What VisitorQuery knows about the current visitor, asked once per
+     * request, or about another session ID, asked every time. An API failure is
+     * a verdict too (Unavailable); only a configuration mistake throws.
      */
     public function verdict(?string $sessionId = null): Verdict
     {
@@ -57,20 +57,23 @@ class VisitorQuery
             return new Verdict(VerdictStatus::Disabled);
         }
 
-        $sessionId ??= $this->existingSessionId();
+        // Not remembered: a queue worker keeps one request for its whole life,
+        // so a later job would get the answer of an earlier one.
+        if ($sessionId !== null) {
+            return $sessionId === '' ? $this->missing(null) : $this->fetchVerdict($sessionId);
+        }
 
-        if ($sessionId === null || $sessionId === '') {
+        if (($sessionId = $this->existingSessionId()) === null) {
             return $this->missing(null);
         }
 
-        $verdicts = request()->attributes->get(self::VERDICTS, []);
+        $verdict = request()->attributes->get(self::VERDICT);
 
-        if (! isset($verdicts[$sessionId])) {
-            $verdicts[$sessionId] = $this->fetchVerdict($sessionId);
-            request()->attributes->set(self::VERDICTS, $verdicts);
+        if (! $verdict instanceof Verdict || $verdict->sessionId !== $sessionId) {
+            request()->attributes->set(self::VERDICT, $verdict = $this->fetchVerdict($sessionId));
         }
 
-        return $verdicts[$sessionId];
+        return $verdict;
     }
 
     /** Whether the current visitor's scores reached a threshold. */

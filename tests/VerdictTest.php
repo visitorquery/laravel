@@ -66,13 +66,27 @@ class VerdictTest extends TestCase
     public function test_the_verdict_is_fetched_once_per_request(): void
     {
         $this->fakeScores(0.95, 0);
+        Route::middleware('web')->get('/twice', fn () => [
+            VisitorQuery::verdict()->status, VisitorQuery::isFlagged(),
+        ]);
 
-        VisitorQuery::verdict('sid');
-        VisitorQuery::verdict('sid');
+        $this->withSession(self::SESSION)->get('/twice')->assertJson(['flagged', true]);
         Http::assertSentCount(1);
 
-        VisitorQuery::verdict('other');
+        $this->withSession(self::SESSION)->get('/twice');
         Http::assertSentCount(2);
+    }
+
+    public function test_a_verdict_for_a_given_session_id_is_always_fresh(): void
+    {
+        // A queue worker keeps the same request object for its whole life.
+        Http::fake(['*' => Http::sequence()
+            ->push(['data' => []])
+            ->push(['data' => [['scoreBot' => 0, 'scoreProxyVpn' => 1, 'ipAddress' => '203.0.113.7', 'createdAt' => '2026-12-25T10:00:00.000Z']]]),
+        ]);
+
+        $this->assertSame(VerdictStatus::Missing, VisitorQuery::verdict('sid')->status);
+        $this->assertSame(VerdictStatus::Flagged, VisitorQuery::verdict('sid')->status);
     }
 
     #[DataProvider('invalidSettings')]
