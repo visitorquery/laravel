@@ -8,7 +8,9 @@ Detect visitors who hide behind proxies, residential proxies, VPNs or automation
 
 - PHP 8.2 or newer
 - Laravel 12 or 13
-- A VisitorQuery project whose domain is your site's domain
+- A VisitorQuery project whose domain is your site's domain (subdomains work too)
+
+The [full guide](https://docs.visitorquery.com/integrations/laravel) has a longer walkthrough, testing and troubleshooting.
 
 ## Installation
 
@@ -19,9 +21,9 @@ composer require visitorquery/laravel
 The service provider and the `VisitorQuery` facade are discovered automatically. Add your keys to `.env`:
 
 ```dotenv
-VISITORQUERY_API_KEY=       # Developer API key, from your profile in the dashboard
-VISITORQUERY_PROJECT_ID=    # from the project's page
-VISITORQUERY_PUBLIC_KEY=    # the project's public API key
+VISITORQUERY_API_KEY=       # dashboard: profile menu > Developer API key
+VISITORQUERY_PROJECT_ID=    # on the project's page, in brackets after its name
+VISITORQUERY_PUBLIC_KEY=    # project settings icon > Setup instructions > Public key
 ```
 
 To change anything else, publish the config file:
@@ -32,7 +34,7 @@ php artisan vendor:publish --tag=visitorquery-config
 
 ## Quick start
 
-**1. Check visitors.** Put the directive in your layout, before `</body>`:
+**1. Check visitors.** Put the directive on the page that shows your form, before `</body>`:
 
 ```blade
 @visitorquery
@@ -46,7 +48,7 @@ Route::post('/register', RegisterController::class)->middleware('visitorquery');
 
 A flagged visitor gets a 403. Everyone else passes.
 
-The check runs in the browser and takes a few seconds, so the directive must be on a page the visitor sees *before* the protected request, such as the page with the form. Protect the route that handles the form, not the page that shows it.
+The check runs in the browser after the page loads, so protect the route that handles the form, not the page that shows it. Every page load with the directive runs a new check and counts towards your plan, so add it where you need it rather than to every page.
 
 ## Using the verdict yourself
 
@@ -73,22 +75,22 @@ $order->update([
 
 | Status | Meaning |
 |---|---|
-| `Clean` | Every score is under its threshold |
+| `Clean` | Every score is under its threshold, or the check has not finished |
 | `Flagged` | A score reached its threshold |
 | `Missing` | VisitorQuery has no result for this visitor |
 | `Unavailable` | VisitorQuery could not be asked |
 | `Disabled` | `VISITORQUERY_ENABLED` is false |
 
-`VisitorQuery::isFlagged()` is a shortcut. The verdict is fetched once per request, however often you ask.
+`VisitorQuery::isFlagged()` is a shortcut. The current visitor's verdict is fetched once per request, however often you ask.
 
-In a queued job there is no visitor, so pass the session ID you saved earlier:
+In a queued job there is no visitor, so pass the session ID you saved earlier. With an ID, every call asks the API again:
 
 ```php
 $sessionId = VisitorQuery::sessionId();          // in the request
 $verdict = VisitorQuery::verdict($sessionId);    // in the job
 ```
 
-> **A check still in progress looks clean.** For up to about ten seconds after the page loads, the API can report scores of 0 for a visitor whose check has not finished. If a wrong pass is expensive, look again later from a delayed job, or use the webhook.
+> **An unfinished check looks clean.** A check takes about five seconds, and sometimes up to ten. Until it finishes, the scores are 0. Every page load with the directive starts a new check, so a visitor who was already flagged reads as clean again for a few seconds after a reload. If a wrong pass is expensive, ask again from a job delayed by 15 seconds, or use the webhook.
 
 ## When there is no verdict
 
@@ -99,7 +101,7 @@ $verdict = VisitorQuery::verdict($sessionId);    // in the job
 
 Set either to `block` to refuse instead. The middleware then answers 503 for unavailable and 403 for missing. Every unavailable verdict is logged as a warning.
 
-A request waits at most 4 seconds for an answer and 2 for a connection (`VISITORQUERY_TIMEOUT`, `VISITORQUERY_CONNECT_TIMEOUT`). A verdict needs one API call, or two when both scores are 0, because the API gives the same answer for a clean visitor and an unknown one. Nothing is retried.
+A request waits at most 4 seconds for an answer and 2 for a connection (`VISITORQUERY_TIMEOUT`, `VISITORQUERY_CONNECT_TIMEOUT`). A verdict takes one API call. Nothing is retried.
 
 A missing key or an invalid setting is a mistake, not an outage: it throws a `ConfigurationException`, whatever these settings say.
 
@@ -117,6 +119,8 @@ A missing key or an invalid setting is a mistake, not an outage: it throws a `Co
 
 Checks only run on the project's own domain, so set `VISITORQUERY_ENABLED=false` for local development.
 
+A verdict uses the highest scores among the session's IP addresses.
+
 ## Webhooks
 
 VisitorQuery can call your app whenever a check looks suspicious. Set `VISITORQUERY_PRIVATE_KEY` to the **project's private API key** (not the Developer API key) and the package adds `POST /visitorquery/webhook`. Register its public URL in the dashboard, or once from `php artisan tinker`:
@@ -125,20 +129,24 @@ VisitorQuery can call your app whenever a check looks suspicious. Set `VISITORQU
 VisitorQuery::api()->createWebhook(route('visitorquery.webhook'))->id;
 ```
 
-Keep the ID: the API can delete a webhook but not list them. A project can have one webhook, so creating a second one fails with a 500.
+Keep the ID: the API can delete a webhook but not list them. A project can have one webhook, so creating a second one fails with a 500. Register it before you go live: VisitorQuery picks up project changes only after about ten minutes without checks, which can take much longer on a busy site.
 
 Then listen for the event:
 
 ```php
+namespace App\Listeners;
+
+use App\Models\User;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use VisitorQuery\Laravel\Events\DetectionReceived;
 
-class FlagSuspiciousOrders implements ShouldQueue
+class MarkSignupForReview implements ShouldQueue
 {
     public function handle(DetectionReceived $event): void
     {
-        if ($event->scoreProxyVpn >= 0.9) {
-            Order::where('visitorquery_session', $event->sessionId)->update(['needs_review' => true]);
+        if ($event->scoreProxyVpn >= 0.9 || $event->scoreBot >= 0.9) {
+            User::where('visitorquery_session', $event->sessionId)
+                ->update(['needs_review' => true]);
         }
     }
 }
@@ -148,6 +156,7 @@ class FlagSuspiciousOrders implements ShouldQueue
 
 - Webhooks start at a score of about 0.3, well below the default threshold, so compare the scores yourself.
 - VisitorQuery does not retry a failed delivery. Queue your listener so that it can't fail one.
+- The dashboard's **Send test request** button does not work with this route: it sends from your browser, and its sample data has a different format. The [guide](https://docs.visitorquery.com/integrations/laravel#webhooks) has a `curl` command instead.
 - Requests carry the private key as a Bearer token, which the package verifies. They are not signed. Use HTTPS, and ignore an `id` you have already handled.
 
 To handle webhooks in your own controller, protect the route with `VisitorQuery\Laravel\Http\Middleware\VerifyWebhookToken`.
@@ -159,8 +168,8 @@ To handle webhooks in your own controller, protect the route with `VisitorQuery\
 ```php
 $api = VisitorQuery::api();
 
-$api->score($sessionId);        // SessionScore: scoreProxyVpn, scoreBot
-$api->results($sessionId);      // list of DetectionResult, one per IP address
+$api->results($sessionId);      // list of DetectionResult, one per IP address; what verdict() uses
+$api->score($sessionId);        // SessionScore: only the checks that compare a whole session, so 0 for most proxies
 $api->project();                // Project, including its private key: don't log it
 $api->plan();                   // Plan, or null
 $api->createWebhook($url);      // Webhook: id, url, type
@@ -182,8 +191,19 @@ Unlike `verdict()`, these throw when something goes wrong: `ConnectionException`
 The package uses Laravel's HTTP client, so `Http::fake()` works:
 
 ```php
+config([
+    'visitorquery.enabled' => true,
+    'visitorquery.api_key' => 'test',
+    'visitorquery.project_id' => 'test',
+]);
+
 Http::fake([
-    '*/results/*/general' => Http::response(['data' => ['scoreProxyVpn' => 0.97, 'scoreBot' => 0]]),
+    '*/api/v1/results/*' => Http::response(['data' => [[
+        'ipAddress' => '203.0.113.7',
+        'scoreProxyVpn' => 0.97,
+        'scoreBot' => 0,
+        'createdAt' => '2026-01-01T00:00:00Z',
+    ]]]),
 ]);
 
 $this->withSession(['visitorquery.session_id' => 'test'])
@@ -191,9 +211,11 @@ $this->withSession(['visitorquery.session_id' => 'test'])
     ->assertForbidden();
 ```
 
-Or set `VISITORQUERY_ENABLED=false` in `phpunit.xml` to leave it out.
+Set `VISITORQUERY_ENABLED=false` in `phpunit.xml` to leave the package out of all other tests.
 
 ## Development
+
+The main repository is [gitlab.com/visitorquery/laravel](https://gitlab.com/visitorquery/laravel), mirrored on [GitHub](https://github.com/visitorquery/laravel).
 
 ```bash
 composer install
