@@ -6,7 +6,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Vite;
 use Illuminate\Support\HtmlString;
 use Illuminate\Support\Str;
-use VisitorQuery\Laravel\Data\SessionScore;
+use VisitorQuery\Laravel\Data\DetectionResult;
 use VisitorQuery\Laravel\Data\Verdict;
 use VisitorQuery\Laravel\Enums\VerdictStatus;
 use VisitorQuery\Laravel\Exceptions\ConfigurationException;
@@ -130,12 +130,9 @@ class VisitorQuery
         $this->blocksOn('on_missing');
 
         try {
-            $score = $this->client->score($sessionId);
-
-            // 0 / 0 is also the answer for a session that was never checked.
-            if ($score->scoreProxyVpn === 0.0 && $score->scoreBot === 0.0 && $this->client->results($sessionId) === []) {
-                return $this->missing($sessionId);
-            }
+            // Not score(): it leaves out most checks, so it reads 0 for a visitor
+            // on a known VPN.
+            $results = $this->client->results($sessionId);
         } catch (ConfigurationException $e) {
             throw $e;
         } catch (VisitorQueryException $e) {
@@ -144,19 +141,28 @@ class VisitorQuery
             return new Verdict(VerdictStatus::Unavailable, $blockUnavailable, $sessionId);
         }
 
-        return $this->classify($score, $thresholds, $sessionId);
+        if ($results === []) {
+            return $this->missing($sessionId);
+        }
+
+        return $this->classify($results, $thresholds, $sessionId);
     }
 
-    /** @param array{proxy_vpn: ?float, bot: ?float} $thresholds */
-    private function classify(SessionScore $score, array $thresholds, string $sessionId): Verdict
+    /**
+     * @param  non-empty-list<DetectionResult>  $results  one per IP address; the worst one counts
+     * @param  array{proxy_vpn: ?float, bot: ?float}  $thresholds
+     */
+    private function classify(array $results, array $thresholds, string $sessionId): Verdict
     {
+        $scoreProxyVpn = max(array_map(fn (DetectionResult $result) => $result->scoreProxyVpn, $results));
+        $scoreBot = max(array_map(fn (DetectionResult $result) => $result->scoreBot, $results));
         $reasons = [];
 
-        if ($thresholds['proxy_vpn'] !== null && $score->scoreProxyVpn >= $thresholds['proxy_vpn']) {
+        if ($thresholds['proxy_vpn'] !== null && $scoreProxyVpn >= $thresholds['proxy_vpn']) {
             $reasons[] = 'proxy_vpn';
         }
 
-        if ($thresholds['bot'] !== null && $score->scoreBot >= $thresholds['bot']) {
+        if ($thresholds['bot'] !== null && $scoreBot >= $thresholds['bot']) {
             $reasons[] = 'bot';
         }
 
@@ -164,8 +170,8 @@ class VisitorQuery
             $reasons ? VerdictStatus::Flagged : VerdictStatus::Clean,
             $reasons !== [],
             $sessionId,
-            $score->scoreProxyVpn,
-            $score->scoreBot,
+            $scoreProxyVpn,
+            $scoreBot,
             $reasons,
         );
     }

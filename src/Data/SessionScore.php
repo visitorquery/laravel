@@ -2,7 +2,7 @@
 
 namespace VisitorQuery\Laravel\Data;
 
-/** Overall scores of a session, from 0 to 1. */
+/** Session-wide scores, from 0 to 1. See Client::score() for what they leave out. */
 final readonly class SessionScore
 {
     public function __construct(public float $scoreProxyVpn, public float $scoreBot) {}

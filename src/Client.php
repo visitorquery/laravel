@@ -35,8 +35,10 @@ class Client
     }
 
     /**
-     * The overall scores of a session. A session VisitorQuery knows nothing
-     * about also scores 0 / 0; results() tells the two apart.
+     * The session-wide scores (the API's "general" endpoint). They cover only
+     * the checks that compare a whole session, such as an IP address changing
+     * country, and are 0 for a session VisitorQuery has never seen. To judge a
+     * visitor use results(), as VisitorQuery::verdict() does.
      */
     public function score(string $sessionId): SessionScore
     {
@@ -47,8 +49,9 @@ class Client
     }
 
     /**
-     * The results of the session's latest browser tab, one per IP address.
-     * Empty when the visitor was never checked.
+     * The results of the session's latest browser tab, one per IP address with
+     * the lowest scores seen for it. Empty when the visitor was never checked.
+     * A check that is still running already has a result, with scores of 0.
      *
      * @return list<DetectionResult>
      */

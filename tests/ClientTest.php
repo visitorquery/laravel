@@ -16,7 +16,7 @@ class ClientTest extends TestCase
 {
     public function test_score_sends_the_developer_key_and_maps_the_scores(): void
     {
-        $this->fakeScores(0.97, 0.03);
+        Http::fake(['*' => Http::response(['data' => ['scoreProxyVpn' => 0.97, 'scoreBot' => 0.03]])]);
 
         $score = VisitorQuery::api()->score('sid');
 

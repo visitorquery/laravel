@@ -101,7 +101,7 @@ class VerdictTest extends TestCase
         $this->fakeScores(0.1, 0.1);
 
         $this->withSession(self::SESSION)->post('/checkout')->assertOk()->assertSee('ordered');
-        Http::assertSent(fn ($r) => str_contains($r->url(), '/sid/general'));
+        Http::assertSent(fn ($r) => $r->url() === self::API.'/results/proj-1/sid');
     }
 
     public function test_middleware_blocks_flagged_visitors(): void
@@ -147,14 +147,14 @@ class VerdictTest extends TestCase
         ];
     }
 
-    public function test_an_outage_on_the_second_call_is_unavailable_not_clean(): void
+    public function test_every_ip_address_of_the_session_counts(): void
     {
-        Http::fake([
-            self::API.'/results/proj-1/sid/general' => Http::response(['data' => ['scoreProxyVpn' => 0, 'scoreBot' => 0]]),
-            '*' => Http::response('', 500),
-        ]);
+        $this->fakeResults([['203.0.113.7', 0.1, 0.95], ['203.0.113.8', 0.97, 0], ['203.0.113.9', 0, 0]]);
 
-        $this->assertSame(VerdictStatus::Unavailable, VisitorQuery::verdict('sid')->status);
+        $verdict = VisitorQuery::verdict('sid');
+
+        $this->assertSame([0.97, 0.95], [$verdict->scoreProxyVpn, $verdict->scoreBot]);
+        $this->assertSame(['proxy_vpn', 'bot'], $verdict->reasons);
     }
 
     public function test_disabled(): void

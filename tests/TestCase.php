@@ -32,17 +32,27 @@ abstract class TestCase extends Orchestra
         Http::preventStrayRequests();
     }
 
-    /** Fakes both result endpoints for session "sid". */
+    /**
+     * Fakes both result endpoints the way the service answers: the session's
+     * results carry the scores, while /general covers only the session-wide
+     * checks and stays at 0 for most proxies and bots.
+     */
     protected function fakeScores(float $proxyVpn, float $bot, bool $checked = true): void
     {
+        $this->fakeResults($checked ? [['203.0.113.7', $proxyVpn, $bot]] : []);
+    }
+
+    /** @param list<array{string, float|int, float|int}> $results IP address, proxy/VPN score, bot score */
+    protected function fakeResults(array $results): void
+    {
         Http::fake([
-            self::API.'/results/proj-1/*/general' => Http::response(['data' => ['scoreProxyVpn' => $proxyVpn, 'scoreBot' => $bot]]),
-            self::API.'/results/proj-1/*' => Http::response(['data' => $checked ? [[
-                'scoreProxyVpn' => $proxyVpn,
-                'scoreBot' => $bot,
-                'ipAddress' => '203.0.113.7',
+            self::API.'/results/proj-1/*/general' => Http::response(['data' => ['scoreBot' => 0, 'scoreProxyVpn' => 0]]),
+            self::API.'/results/proj-1/*' => Http::response(['data' => array_map(fn (array $result) => [
+                'scoreBot' => $result[2],
+                'scoreProxyVpn' => $result[1],
+                'ipAddress' => $result[0],
                 'createdAt' => '2026-12-25T10:00:00.000Z',
-            ]] : []]),
+            ], $results)]),
         ]);
     }
 }

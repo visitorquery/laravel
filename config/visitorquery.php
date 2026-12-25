@@ -31,7 +31,7 @@ return [
     'endpoint' => env('VISITORQUERY_ENDPOINT'),
 
     /*
-     * Seconds. A verdict can take up to two API calls.
+     * Seconds. A verdict takes one API call.
      */
     'timeout' => env('VISITORQUERY_TIMEOUT', 4),
     'connect_timeout' => env('VISITORQUERY_CONNECT_TIMEOUT', 2),
